@@ -8,7 +8,11 @@ network and, if the game asks for it, its join token. What follows the `#` stays
 browsers never send it to the web server. With it the page connects straight to the game over
 WebRTC, and the game sends the controls.
 
-**Work in progress.** The SDK does not accept a page served from elsewhere yet: a game refuses this one.
+A game sends its players here with this page's address in `base_url`: the game then takes connections from
+it, and from no other web page. That needs an SDK later than 0.6.0-rc.1.
+
+The browser has to allow a page from the internet to reach the game on the local network. Chrome does,
+once the player accepts its prompt.
 
 ## Build
 
