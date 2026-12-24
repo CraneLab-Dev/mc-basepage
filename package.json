@@ -1,5 +1,5 @@
 {
-  "name": "mobile-controller-play",
+  "name": "mc-basepage",
   "private": true,
   "type": "module",
   "scripts": {
