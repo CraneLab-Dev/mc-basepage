@@ -1,0 +1,13 @@
+{
+  "name": "mobile-controller-play",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "terser": "5.51.4"
+  }
+}
