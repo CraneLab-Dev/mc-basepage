@@ -11,8 +11,15 @@ WebRTC, and the game sends the controls.
 A game sends its players here with this page's address in `base_url`: the game then takes connections from
 it, and from no other web page. That needs an SDK later than 0.6.0-rc.1.
 
-The browser has to allow a page from the internet to reach the game on the local network. Chrome does,
-once the player accepts its prompt.
+The browser has to allow a page from the internet to reach the game on the local network. Chrome does
+since version 142, once the player accepts its prompt; older ones, Firefox and Safari do not. When the page cannot
+connect, it takes the player to the page that the game itself serves, `http://<game>/?from=web`, which
+works in all of them, without the motion sensors, since browsers give those over `https` only. It goes to
+the public address when the QR code has one, so it also works from outside the local network, and when the
+game is of another SDK version than this page. `door.js` has the rules.
+
+A game that offers this page to who came to its own can tell by `from=web` that the player was here already
+(not with a game that serves its page over TLS: its redirect to `https` drops it).
 
 ## Build
 

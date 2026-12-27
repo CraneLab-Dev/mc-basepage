@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import { hostBoot, versionOf } from '../build.mjs';
 
+const door = readFileSync(new URL('../door.js', import.meta.url), 'utf8');
 const page = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 
 // The lines of boot.js that hostBoot() rewrites, each once.
@@ -15,6 +16,10 @@ const BOOT = `
     url: location.protocol + '//' + location.host + '/rtc',
     clearCopies: () => clearCopies(global),
     localStorage: storage('localStorage'),
+    reload: () => location.reload(),
+    watch: fn => watchWake(global, fn),
+    view: createDomView(doc, () => boot.retry(), action => boot.entry[action](), () => boot.exit()),
+  boot.start();
   if (!offline) setUpOfflinePage(global, OFFLINE_PAGE, global.console);
 `;
 
@@ -36,15 +41,17 @@ test('it stays under 20 KB as GitHub Pages sends it', () => {
 });
 
 test('the signaling goes to the game of the fragment, not to the web server', () => {
-  const boot = hostBoot(BOOT);
+  const boot = hostBoot(BOOT, door);
   assert.match(boot, /url: 'http:\/\/' \+ game \+ '\/rtc'/);
   assert.doesNotMatch(boot, /location\.host/);
+  assert.match(boot, /\n  openDoor\(door\);/);
+  assert.doesNotMatch(boot, /^export /m);
 });
 
 test('a line that is gone or repeated fails the build', () => {
   for (const line of BOOT.trim().split('\n')) {
-    assert.throws(() => hostBoot(BOOT.replace(line, '')), /expected once, found 0/, line);
-    assert.throws(() => hostBoot(BOOT + line + '\n'), /expected once, found 2/, line);
+    assert.throws(() => hostBoot(BOOT.replace(line + '\n', ''), door), /expected once, found 0/, line);
+    assert.throws(() => hostBoot(BOOT + line + '\n', door), /expected once, found 2/, line);
   }
 });
 

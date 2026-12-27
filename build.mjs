@@ -26,9 +26,11 @@ function replaceOnce(text, from, to) {
 //   and a new one (another QR code opened in the same tab) loads the page again;
 // - every game shares this origin, so what the page stores is kept apart by game;
 // - without a game there is nothing to connect to: the page asks for the QR code;
+// - it connects only once door.js found the way; else, when the game is of another SDK version, or when
+//   the player tries again with a game that never answered, they go on in the page that the game serves;
 // - no offline copy (sw.js): the browser's cache already holds the page.
-export function hostBoot(boot) {
-  boot = replaceOnce(boot, "typeof module === 'object' && module && module.exports", 'false');
+export function hostBoot(boot, door) {
+  boot = replaceOnce(boot, '  boot.start();\n', '  openDoor(door);\n');
   boot = replaceOnce(boot, 'doc.documentElement.hasAttribute(OFFLINE_MARK)', 'false');
   boot = replaceOnce(boot, "  const fragment = readFragment(String(location.hash || '').slice(1));\n", '');
   boot = replaceOnce(boot, "  const session = storage('sessionStorage');\n", `
@@ -36,7 +38,7 @@ export function hostBoot(boot) {
   const tab = storage('sessionStorage');
   const gameIn = text => {
     const read = readFragment(text);
-    return read && read.local ? read : null;
+    return read && (read.local || read.public) ? read : null;
   };
   const hash = () => String(location.hash || '').slice(1);
   let fragment = gameIn(hash());
@@ -49,18 +51,55 @@ export function hostBoot(boot) {
       ? 'Escanea el código QR del juego para entrar.' : 'Scan the QR code of the game to join.';
     return;
   }
-  const game = fragment.local.address + ':' + fragment.local.port;
+  const at = fragment.local || fragment.public;
+  const game = at.address + ':' + at.port;
   const ofGame = store => store && {
     getItem: key => store.getItem(game + ' ' + key),
     setItem: (key, value) => store.setItem(game + ' ' + key, value),
     removeItem: key => store.removeItem(game + ' ' + key),
   };
   const session = ofGame(tab);
+  const text = pickLanguage(languages) === 'es'
+    ? { permission: 'Si el móvil te pide permiso, acéptalo para entrar.', leaving: 'Abriendo la página del juego…' }
+    : { permission: 'If your phone asks for permission, allow it to join.', leaving: 'Opening the page of the game…' };
+  const query = async name => (await global.navigator.permissions.query({ name })).state;
+  let started = false;
+  const door = {
+    fragment,
+    hash: load(tab, GAME_KEY) || hash(),
+    // Link version 0 is no version: the game answers at once and makes nothing.
+    ask: () => global.fetch('http://' + game + '/rtc?link=0', {
+      method: 'POST', headers: { 'Content-Type': 'application/sdp' }, body: '-', cache: 'no-store',
+    }),
+    alive: () => global.fetch('http://' + game + '/logo.svg', { mode: 'no-cors', cache: 'no-store' }).then(() => true, () => false),
+    // Chrome knew the permission by name before it asked for it: those versions refuse.
+    permission: async () => !('targetAddressSpace' in Request.prototype) ? null : query('local-network').catch(() => query('local-network-access')).catch(() => null),
+    say: what => { doc.getElementById('mc-boot-status').textContent = text[what]; },
+    start: () => {
+      // Kept by an earlier visit of this tab, it would stop the page of another version from leaving.
+      store(session, OUTDATED_KEY, null);
+      started = true;
+      boot.start();
+    },
+    go: url => location.replace(url),
+    sleep: ms => new Promise(done => setTimeout(done, ms)),
+  };
 `);
   boot = replaceOnce(boot, "location.protocol + '//' + location.host + '/rtc'", "'http://' + game + '/rtc'");
   boot = replaceOnce(boot, "localStorage: storage('localStorage')", "localStorage: ofGame(storage('localStorage'))");
   boot = replaceOnce(boot, '    clearCopies: () => clearCopies(global),\n', '');
+  // The key is kept when the game says that this page is of another version.
+  boot = replaceOnce(boot, '    reload: () => location.reload(),\n',
+    '    reload: () => load(session, OUTDATED_KEY) === null ? location.reload() : location.replace(gamePage(door)),\n');
+  // The signs of the network and of the page wake the connection, which the door has yet to start.
+  boot = replaceOnce(boot, '    watch: fn => watchWake(global, fn),\n', '    watch: fn => watchWake(global, () => { if (started) fn(); }),\n');
+  // "Try again" with a game this page never entered (the situations before a welcome) takes the other
+  // way, which every browser has.
+  boot = replaceOnce(boot, 'createDomView(doc, () => boot.retry(), ',
+    "createDomView(doc, () => /^(game_not_responding|mobile_data|network_blocked|unreachable)$/.test(boot.situation.code) ? location.replace(gamePage(door)) : boot.retry(), ");
+  boot = replaceOnce(boot, "if (typeof module === 'object'", door.replace(/^export /gm, '') + "\nif (typeof module === 'object'");
   boot = replaceOnce(boot, '  if (!offline) setUpOfflinePage(global, OFFLINE_PAGE, global.console);\n', '');
+  boot = replaceOnce(boot, "typeof module === 'object' && module && module.exports", 'false');
   return boot;
 }
 
@@ -70,9 +109,9 @@ function logoUri(svg) {
   return 'data:image/svg+xml,' + text.replace(/[%#<>]/g, c => '%' + c.charCodeAt(0).toString(16));
 }
 
-export async function buildPage({ index, boot, logo }) {
+export async function buildPage({ index, boot, logo, door }) {
   const lf = text => text.replace(/\r\n/g, '\n');
-  const script = await minify(hostBoot(lf(boot)), {
+  const script = await minify(hostBoot(lf(boot), lf(door)), {
     ecma: 2020,
     compress: { passes: 4, ecma: 2020, unsafe_arrows: true },
     format: { ecma: 2020, comments: false },
@@ -118,7 +157,7 @@ async function readSources([first, second]) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const sources = await readSources(process.argv.slice(2));
-  const page = await buildPage(sources);
+  const page = await buildPage({ ...sources, door: await readFile(join(ROOT, 'door.js'), 'utf8') });
   await writeFile(join(ROOT, 'index.html'), page);
   console.log(`index.html for ${versionOf(sources.boot)}: ${Buffer.byteLength(page)} bytes, ${gzipSync(page, { level: 9 }).length} with gzip`);
 }
