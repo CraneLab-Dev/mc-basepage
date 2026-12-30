@@ -21,6 +21,9 @@ game is of another SDK version than this page. `door.js` has the rules.
 A game that offers this page to who came to its own can tell by `from=web` that the player was here already
 (not with a game that serves its page over TLS: its redirect to `https` drops it).
 
+`next/index.html` is the same page for the SDK that comes next, so that a game can try it before it takes the place
+of this one: its address in `base_url` ends in `/next/`.
+
 ## Build
 
 `index.html` is generated from the page the SDK embeds in the game, and a game only takes the page
