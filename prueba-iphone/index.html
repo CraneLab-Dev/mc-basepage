@@ -41,7 +41,8 @@
 <main>
   <h1>Prueba de conexión</h1>
   <p id="intro">Comprueba si este móvil puede hablar directamente con el ordenador desde esta página. Tiene que estar en la misma Wi-Fi.</p>
-  <button id="probar">Probar</button>
+  <button id="probar">Probar (forma nueva)</button>
+  <button id="antes" class="menor">Probar la forma de antes</button>
   <div id="veredicto" class="caja" role="status" hidden></div>
   <div class="caja" id="pasos" hidden><ol id="lista"></ol></div>
   <div class="caja" id="movimiento" hidden>
@@ -127,7 +128,7 @@ function falla(id, porque) {
 }
 function acaba() {
   $('detalle').hidden = false;
-  $('probar').hidden = true;
+  $('probar').hidden = $('antes').hidden = true;
   escribeDetalle();
 }
 
@@ -323,6 +324,20 @@ function escribeDetalle() {
 }
 
 $('probar').addEventListener('click', prueba);
+// Lo de antes: el saludo por HTTP al ordenador. Un navegador que lo prohíbe desde una página https falla en el acto, sin que salga nada.
+$('antes').addEventListener('click', async () => {
+  const qr = leeQr(), desde = performance.now();
+  if (!qr) return veredicto('mal', 'Falta el QR', AYUDA.listo);
+  veredicto('', 'Probando…', 'Si el móvil pide permiso para la red local, acéptalo.');
+  let salio = null;
+  try {
+    const r = await fetch(`http://${qr.ips[0]}:${qr.puerto}/rtc`, { method: 'POST', headers: { 'Content-Type': 'application/sdp' }, body: '-', cache: 'no-store', signal: AbortSignal.timeout(20000) });
+    salio = (await r.text()) === 'hola';
+  } catch (e) { salio = String(e?.message ?? e); }
+  const ms = Math.round(performance.now() - desde);
+  if (salio === true) veredicto('bien', 'La forma de antes pasa', `Este navegador deja hablar con el ordenador por HTTP (${ms} ms).`);
+  else veredicto('mal', 'La forma de antes no pasa', `Falla a los ${ms} ms: ${salio}. Si el programa del ordenador no dice que ha llegado un POST, lo ha parado el navegador.`);
+});
 $('otra').addEventListener('click', () => location.reload());
 $('copiar').addEventListener('click', async () => {
   eligeCamino && pc && await eligeCamino();
