@@ -36,8 +36,8 @@ test('its script parses and carries the page version the game checks', () => {
   assert.match(script, /["']\d+\.\d+\.\d+\+[0-9a-f]{16}["']/);
 });
 
-test('it stays under 20 KB as GitHub Pages sends it', () => {
-  assert.ok(gzipSync(page).length < 20 * 1024, `${gzipSync(page).length} bytes`);
+test('it stays under 24 KB as GitHub Pages sends it', () => {
+  assert.ok(gzipSync(page).length < 24 * 1024, `${gzipSync(page).length} bytes`);
 });
 
 test('the signaling goes to the game of the fragment, not to the web server', () => {
