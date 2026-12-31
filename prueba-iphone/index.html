@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Prueba de conexión</title>
+<style>
+  :root { color-scheme: light dark; --fondo: #f4f5f7; --caja: #fff; --texto: #16181d; --suave: #5b6270; --bien: #12813f; --mal: #c3271b; --boton: #1c5fd4; --linea: #dfe2e8; }
+  @media (prefers-color-scheme: dark) { :root { --fondo: #111318; --caja: #1c1f27; --texto: #eef0f4; --suave: #a3aaba; --bien: #4ccb7f; --mal: #ff7b6e; --boton: #3b7bf0; --linea: #313644; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--fondo); color: var(--texto); font: 17px/1.45 system-ui, -apple-system, sans-serif; padding: max(20px, env(safe-area-inset-top)) max(18px, env(safe-area-inset-right)) max(28px, env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left)); }
+  main { max-width: 520px; margin: 0 auto; }
+  h1 { font-size: 25px; margin: 6px 0 4px; }
+  p { margin: 0 0 16px; color: var(--suave); }
+  button { font: inherit; font-weight: 700; border: 0; border-radius: 14px; padding: 18px; width: 100%; background: var(--boton); color: #fff; font-size: 22px; touch-action: manipulation; }
+  button:disabled { opacity: .45; }
+  button.menor { font-size: 16px; padding: 12px; background: none; color: var(--boton); border: 2px solid var(--boton); margin-top: 10px; }
+  .caja { background: var(--caja); border: 1px solid var(--linea); border-radius: 14px; padding: 6px 16px; margin: 16px 0; }
+  #veredicto { text-align: center; padding: 18px 16px; font-size: 18px; }
+  #veredicto b { display: block; font-size: 32px; line-height: 1.2; margin-bottom: 4px; }
+  #veredicto.bien { background: var(--bien); color: #fff; border: 0; }
+  #veredicto.mal { background: var(--mal); color: #fff; border: 0; }
+  @media (prefers-color-scheme: dark) { #veredicto.bien, #veredicto.mal { color: #0d0f13; } }
+  ol { list-style: none; margin: 0; padding: 0; }
+  li { display: flex; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--linea); align-items: baseline; }
+  li:last-child { border: 0; }
+  li i { font-style: normal; font-weight: 800; width: 22px; text-align: center; color: var(--suave); }
+  li.bien i { color: var(--bien); } li.mal i { color: var(--mal); }
+  li span { flex: 1; } li small { color: var(--suave); display: block; }
+  li time { color: var(--suave); font-size: 14px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  #nivel { display: flex; gap: 16px; align-items: center; padding: 12px 0; }
+  #bola { position: relative; flex: none; width: 110px; height: 110px; border-radius: 50%; border: 2px solid var(--linea); overflow: hidden; }
+  #bola::after { content: ''; position: absolute; inset: 0; margin: auto; width: 26px; height: 26px; border-radius: 50%; background: var(--bien); transform: translate(var(--x, 0), var(--y, 0)); }
+  #numeros { font-variant-numeric: tabular-nums; white-space: pre-line; }
+  textarea { width: 100%; height: 190px; font: 12px/1.4 ui-monospace, monospace; border: 1px solid var(--linea); border-radius: 10px; background: var(--fondo); color: var(--texto); padding: 10px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Prueba de conexión</h1>
+  <p id="intro">Comprueba si este móvil puede hablar directamente con el ordenador desde esta página. Tiene que estar en la misma Wi-Fi.</p>
+  <button id="probar">Probar</button>
+  <div id="veredicto" class="caja" role="status" hidden></div>
+  <div class="caja" id="pasos" hidden><ol id="lista"></ol></div>
+  <div class="caja" id="movimiento" hidden>
+    <div id="nivel"><div id="bola"></div><div id="numeros">Inclina el móvil</div></div>
+  </div>
+  <div id="detalle" hidden>
+    <p style="margin: 20px 0 8px">Detalle, para mandarlo:</p>
+    <textarea id="texto" readonly></textarea>
+    <button id="copiar" class="menor">Copiar el detalle</button>
+    <button id="otra" class="menor">Probar otra vez</button>
+  </div>
+</main>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const PASOS = [
+  ['listo', 'La página tiene lo que hace falta'],
+  ['sensor', 'Permiso de movimiento'],
+  ['oferta', 'Conexión preparada'],
+  ['red', 'Llega al ordenador (ICE)'],
+  ['cifrado', 'Conexión cifrada (DTLS)'],
+  ['canal', 'Canal abierto'],
+  ['eco', 'El ordenador contesta'],
+  ['giro', 'El movimiento llega al ordenador'],
+];
+const registro = [];   // lo que pasa, con su milisegundo, para el detalle
+const pasos = {};
+let inicio = 0, pc = null, dc = null, intento = 0;
+let fin = null;        // '' si funciona, o el paso en que falló
+let sdpOferta = '', sdpRespuesta = '';
+const ecos = { enviados: 0, vueltos: 0, tiempos: [] };
+const mov = { eventos: 0, permiso: 'sin pedir', orientacion: null, giro: null, gravedad: null };
+
+const ahora = () => Math.round(performance.now() - inicio);
+const apunta = texto => { registro.push(`${String(ahora()).padStart(6)} ms  ${texto}`); if (registro.length > 200) registro.splice(100, 1); };
+
+function pinta() {
+  $('lista').innerHTML = '';
+  for (const [id, nombre] of PASOS) {
+    const p = pasos[id] || {}, li = document.createElement('li');
+    li.className = p.estado || '';
+    li.dataset.paso = id;
+    const i = document.createElement('i'), span = document.createElement('span'), time = document.createElement('time');
+    i.textContent = p.estado === 'bien' ? '✓' : p.estado === 'mal' ? '✗' : '·';
+    span.textContent = nombre;
+    if (p.nota) { const small = document.createElement('small'); small.textContent = p.nota; span.append(small); }
+    time.textContent = p.estado ? `${(p.ms / 1000).toFixed(2)} s` : '';
+    li.append(i, span, time);
+    $('lista').append(li);
+  }
+}
+function paso(id, estado, nota = '') {
+  if (pasos[id]?.estado) return;
+  pasos[id] = { estado, nota, ms: ahora() };
+  apunta(`${estado === 'bien' ? '✓' : '✗'} ${id}${nota ? ': ' + nota : ''}`);
+  pinta();
+}
+function veredicto(clase, titulo, texto) {
+  const v = $('veredicto');
+  v.hidden = false;
+  v.className = 'caja ' + clase;
+  v.innerHTML = '';
+  const b = document.createElement('b');
+  b.textContent = titulo;
+  v.append(b, texto);
+}
+const AYUDA = {
+  listo: 'Abre la página con el QR que enseña el programa del ordenador.',
+  oferta: 'Este navegador no ha podido preparar la conexión.',
+  red: 'No llega al ordenador. ¿Está abierto el programa, está el móvil en la misma Wi-Fi (sin VPN ni Relay privado) y deja pasar el cortafuegos de Windows? Mira si el programa dice «STUN recibido».',
+  cifrado: 'Llega al ordenador pero no se cifra: el QR puede ser de otro certificado.',
+  canal: 'Se cifra pero el canal no se abre.',
+  eco: 'El canal se abre pero no vuelve nada.',
+};
+function falla(id, porque) {
+  if (fin !== null) return;
+  fin = id;
+  paso(id, 'mal', porque);
+  veredicto('mal', 'No funciona', AYUDA[id] || porque);
+  const nombre = PASOS.find(p => p[0] === id)[1];
+  $('veredicto').append(document.createElement('br'), `Paso que ha fallado: ${nombre}.`);
+  acaba();
+}
+function acaba() {
+  $('detalle').hidden = false;
+  $('probar').hidden = true;
+  escribeDetalle();
+}
+
+// #<ip>[,<ip>]:<puerto>/<huella SHA-256 del certificado, base64url>
+function leeQr() {
+  const m = /^#([\d.,]+):(\d{1,5})\/([\w-]{43})$/.exec(location.hash);
+  if (!m) return null;
+  const binario = atob(m[3].replace(/-/g, '+').replace(/_/g, '/') + '=');
+  return { ips: m[1].split(','), puerto: Number(m[2]), huella: Uint8Array.from(binario, c => c.charCodeAt(0)) };
+}
+const base64 = bytes => btoa(String.fromCharCode(...bytes));
+
+// Las credenciales que el ordenador calcula igual: el nombre, al azar; la contraseña, de la huella y el nombre.
+async function credenciales(huella) {
+  const nombre = 'mcd1' + base64(crypto.getRandomValues(new Uint8Array(15)));
+  const clave = await crypto.subtle.importKey('raw', huella, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const firma = new Uint8Array(await crypto.subtle.sign('HMAC', clave, new TextEncoder().encode(nombre)));
+  return { nombre, contrasena: base64(firma).slice(0, 32) };
+}
+
+// La respuesta del ordenador, que nadie manda: todo sale del QR.
+function respuesta(oferta, qr, { nombre, contrasena }) {
+  const mid = /^a=mid:(\S+)/m.exec(oferta)?.[1] ?? '0';
+  const huella = [...qr.huella].map(b => b.toString(16).padStart(2, '0').toUpperCase()).join(':');
+  return ['v=0', 'o=- 1 1 IN IP4 127.0.0.1', 's=-', 't=0 0', `a=group:BUNDLE ${mid}`, 'a=ice-lite',
+    `m=application ${qr.puerto} UDP/DTLS/SCTP webrtc-datachannel`, `c=IN IP4 ${qr.ips[0]}`, `a=mid:${mid}`,
+    `a=ice-ufrag:${nombre}`, `a=ice-pwd:${contrasena}`, `a=fingerprint:sha-256 ${huella}`, 'a=setup:passive',
+    'a=sctp-port:5000', 'a=max-message-size:262144',
+    ...qr.ips.map((ip, i) => `a=candidate:${i + 1} 1 UDP ${2130706431 - i} ${ip} ${qr.puerto} typ host`),
+    'a=end-of-candidates', ''].join('\r\n');
+}
+
+// En iPhone hay que pedirlo dentro del toque; donde no existe, no hace falta permiso.
+function pideMovimiento() {
+  const pide = window.DeviceMotionEvent?.requestPermission;
+  const escucha = () => {
+    addEventListener('devicemotion', e => {
+      ++mov.eventos;
+      if (e.rotationRate) mov.giro = e.rotationRate;
+      if (e.accelerationIncludingGravity) mov.gravedad = e.accelerationIncludingGravity;
+    });
+    addEventListener('deviceorientation', e => { if (e.beta !== null) mov.orientacion = e; });
+  };
+  if (!window.isSecureContext) { mov.permiso = 'página no segura'; paso('sensor', 'mal', 'la página no es https'); return; }
+  if (!pide) {
+    mov.permiso = 'no se pide';
+    escucha();
+    paso('sensor', window.DeviceMotionEvent ? 'bien' : 'mal', window.DeviceMotionEvent ? 'este navegador no lo pide' : 'este navegador no tiene sensores');
+    return;
+  }
+  pide.call(DeviceMotionEvent).then(
+    r => { mov.permiso = r; if (r === 'granted') { escucha(); paso('sensor', 'bien'); } else paso('sensor', 'mal', 'no se ha permitido'); },
+    e => { mov.permiso = String(e); paso('sensor', 'mal', String(e.message || e)); });
+}
+
+function inclinacion() {
+  if (mov.orientacion) return [mov.orientacion.beta, mov.orientacion.gamma];
+  const g = mov.gravedad;
+  if (!g || g.x === null) return null;
+  const grados = 180 / Math.PI;
+  return [Math.atan2(g.y, g.z) * grados, Math.atan2(g.x, g.z) * grados];
+}
+const n = v => (v ?? 0).toFixed(0);
+setInterval(() => {
+  const i = inclinacion();
+  if (!i) return;
+  $('movimiento').hidden = false;
+  const tope = v => Math.max(-42, Math.min(42, v));
+  $('bola').style.setProperty('--x', tope(i[1]) + 'px');
+  $('bola').style.setProperty('--y', tope(i[0]) + 'px');
+  $('numeros').textContent = `Adelante/atrás: ${n(i[0])}°\nLados: ${n(i[1])}°` + (mov.giro && mov.giro.alpha !== null ? `\nGiroscopio: ${n(mov.giro.alpha)}, ${n(mov.giro.beta)}, ${n(mov.giro.gamma)} °/s` : '\nSin giroscopio');
+}, 60);
+
+async function prueba() {
+  const este = ++intento;
+  inicio = performance.now();
+  registro.length = 0;
+  fin = null;
+  $('probar').disabled = true;
+  $('pasos').hidden = false;
+  pideMovimiento();                       // antes de cualquier espera: cuenta el toque
+  pinta();
+  veredicto('', 'Probando…', 'Unos segundos.');
+  const qr = leeQr();
+  if (!qr) return falla('listo', 'falta la dirección del ordenador en el enlace');
+  if (!window.RTCPeerConnection) return falla('listo', 'el navegador no tiene WebRTC');
+  if (!window.isSecureContext || !window.crypto?.subtle) return falla('listo', 'la página no se ha abierto por https');
+  paso('listo', 'bien');
+  try {
+    pc = new RTCPeerConnection({ iceServers: [] });
+    dc = pc.createDataChannel('mc', { negotiated: true, id: 0, ordered: false, maxRetransmits: 0 });
+    pc.oniceconnectionstatechange = () => { apunta('ICE: ' + pc.iceConnectionState); mira(este); };
+    pc.onconnectionstatechange = () => { apunta('conexión: ' + pc.connectionState); mira(este); };
+    pc.onicecandidateerror = e => apunta(`candidato con error ${e.errorCode} ${e.errorText || ''}`);
+    dc.onopen = () => { apunta('canal abierto'); mira(este); late(este); };
+    dc.onclose = () => { apunta('canal cerrado'); corte(este, 'el canal se ha cerrado'); };
+    dc.onmessage = e => vuelve(este, String(e.data));
+    await pc.setLocalDescription(await pc.createOffer());
+    sdpOferta = pc.localDescription.sdp;
+    const datos = await credenciales(qr.huella);
+    sdpRespuesta = respuesta(sdpOferta, qr, datos);
+    await pc.setRemoteDescription({ type: 'answer', sdp: sdpRespuesta });
+    paso('oferta', 'bien');
+    pc.sctp?.transport && (pc.sctp.transport.onstatechange = () => { apunta('DTLS: ' + pc.sctp.transport.state); mira(este); });
+  } catch (e) {
+    return falla('oferta', `${e.name}: ${e.message}`);
+  }
+  const limites = [['red', 20000], ['cifrado', 28000], ['canal', 33000], ['eco', 38000]];
+  for (const [id, ms] of limites) setTimeout(() => { if (este === intento && !pasos[id]?.estado) falla(id, 'no ha contestado a tiempo'); }, ms);
+}
+function mira(este) {
+  if (este !== intento || !pc) return;
+  const ice = pc.iceConnectionState, dtls = pc.sctp?.transport?.state;
+  if (ice === 'connected' || ice === 'completed') { paso('red', 'bien'); eligeCamino(); }
+  if (dtls === 'connected' || pc.connectionState === 'connected') { paso('red', 'bien'); paso('cifrado', 'bien'); }
+  if (dc.readyState === 'open') { paso('red', 'bien'); paso('cifrado', 'bien'); paso('canal', 'bien'); }
+  if (ice !== 'failed' && dtls !== 'failed' && pc.connectionState !== 'failed') return;
+  if (fin === '') corte(este, 'conexión perdida');
+  else if (!pasos.red?.estado) falla('red', 'no ha contestado');
+  else falla('cifrado', 'el cifrado ha fallado');
+}
+let camino = '';
+async function eligeCamino() {
+  try {
+    const s = await pc.getStats(), por = new Map();
+    s.forEach(x => por.set(x.id, x));
+    for (const x of por.values()) if (x.type === 'candidate-pair' && x.state === 'succeeded') {
+      const l = por.get(x.localCandidateId), r = por.get(x.remoteCandidateId);
+      camino = `${l?.candidateType}/${l?.networkType || l?.protocol} -> ${r?.candidateType}, ida y vuelta ${((x.currentRoundTripTime ?? 0) * 1000).toFixed(0)} ms`;
+    }
+  } catch { /* sin estadísticas */ }
+}
+
+// Un mensaje cada 100 ms, con la inclinación si la hay; el ordenador lo devuelve.
+let reloj = 0;
+const enVuelo = new Map();
+function late(este) {
+  clearInterval(reloj);
+  reloj = setInterval(() => {
+    if (este !== intento || dc.readyState !== 'open') return clearInterval(reloj);
+    const i = inclinacion(), num = ++ecos.enviados;
+    enVuelo.set(num, performance.now());
+    if (enVuelo.size > 100) enVuelo.delete(enVuelo.keys().next().value);
+    dc.send(`eco ${num}` + (i && mov.eventos ? ` giro ${n(i[0])} ${n(i[1])} / ${n(mov.giro?.alpha)} ${n(mov.giro?.beta)} ${n(mov.giro?.gamma)}` : ''));
+    if (fin === '' && num % 5 === 0) {
+      const t = [...ecos.tiempos].sort((a, b) => a - b), s = Math.round((performance.now() - inicio) / 1000);
+      veredicto('bien', 'Funciona', `Conectado ${s} s · ida y vuelta ${Math.round(t[t.length >> 1] ?? 0)} ms · ${ecos.vueltos} de ${num} mensajes`);
+      if (num % 20 === 0) escribeDetalle();
+    }
+  }, 100);
+}
+function vuelve(este, texto) {
+  if (este !== intento) return;
+  const m = /^eco (\d+)( giro)?/.exec(texto), t0 = m && enVuelo.get(Number(m[1]));
+  if (t0 === undefined || t0 === null) return;
+  enVuelo.delete(Number(m[1]));
+  ++ecos.vueltos;
+  ecos.tiempos.push(performance.now() - t0);
+  if (ecos.tiempos.length > 100) ecos.tiempos.shift();
+  mira(este);
+  paso('eco', 'bien');
+  if (m[2]) paso('giro', 'bien');
+  if (fin === null) {
+    fin = '';
+    veredicto('bien', 'Funciona', 'El móvil y el ordenador hablan directamente.');
+    acaba();
+    setTimeout(() => { if (este === intento && !pasos.giro?.estado) { paso('giro', 'mal', 'el móvil no da datos de movimiento'); escribeDetalle(); } }, 4000);
+  }
+}
+function corte(este, porque) {
+  if (este !== intento || fin !== '') return;
+  fin = 'corte';
+  veredicto('mal', 'Se ha cortado', `Funcionaba, y se ha cortado a los ${(ahora() / 1000).toFixed(0)} s: ${porque}.`);
+  escribeDetalle();
+}
+
+// El SDP sin lo que no hace falta para diagnosticar: ni contraseñas, ni direcciones de este móvil.
+const limpia = sdp => sdp.split(/\r?\n/).filter(l => l && !/^(a=candidate:.* typ (srflx|relay))/.test(l))
+  .map(l => l.replace(/^(a=ice-pwd:).*/, '$1(oculta)').replace(/^(a=fingerprint:\S+ .{11}).*/, '$1…')
+    .replace(/^(a=candidate:(?:\S+ ){4})(\S+)( \d+ typ host)/, (_, a, ip, z) => a + (sdp === sdpRespuesta || ip.endsWith('.local') ? ip : '(dirección del móvil)') + z)
+    .replace(/^(o=\S+ )\d+/, '$1…')).join('\n');
+function escribeDetalle() {
+  const estados = pc ? `ICE ${pc.iceConnectionState}, recogida ${pc.iceGatheringState}, DTLS ${pc.sctp?.transport?.state ?? '?'}, conexión ${pc.connectionState}, canal ${dc?.readyState}` : 'sin conexión';
+  $('texto').value = [
+    `Resultado: ${fin === '' ? 'FUNCIONA' : fin === null ? 'en marcha' : fin === 'corte' ? 'SE HA CORTADO' : 'FALLA en ' + fin} (${(ahora() / 1000).toFixed(1)} s)`,
+    `Navegador: ${navigator.userAgent}`,
+    `Página: ${location.origin}${location.pathname}, segura: ${isSecureContext}`,
+    `Estados: ${estados}`,
+    `Camino: ${camino || '?'}`,
+    `Mensajes: ${ecos.vueltos} de ${ecos.enviados} vueltos`,
+    `Movimiento: permiso ${mov.permiso}, ${mov.eventos} lecturas, giroscopio ${mov.giro && mov.giro.alpha !== null ? 'sí' : 'no'}, orientación ${mov.orientacion ? 'sí' : 'no'}`,
+    '', 'Pasos:', ...registro, '', 'Oferta:', limpia(sdpOferta), '', 'Respuesta:', limpia(sdpRespuesta)].join('\n');
+}
+
+$('probar').addEventListener('click', prueba);
+$('otra').addEventListener('click', () => location.reload());
+$('copiar').addEventListener('click', async () => {
+  eligeCamino && pc && await eligeCamino();
+  escribeDetalle();
+  const texto = $('texto');
+  let bien = false;
+  try { await navigator.clipboard.writeText(texto.value); bien = true; } catch { texto.focus(); texto.setSelectionRange(0, texto.value.length); try { bien = document.execCommand('copy'); } catch { /* a mano */ } }
+  $('copiar').textContent = bien ? 'Copiado' : 'Mantén pulsado el texto para copiarlo';
+});
+addEventListener('error', e => { apunta('error: ' + e.message); });
+addEventListener('unhandledrejection', e => { apunta('error: ' + (e.reason?.message ?? e.reason)); });
+addEventListener('hashchange', () => location.reload());
+if (!leeQr()) {
+  $('intro').textContent = 'Falta la dirección del ordenador: abre esta página con el QR que enseña el programa de la prueba.';
+  $('probar').disabled = true;
+}
+</script>
+</body>
+</html>
