@@ -15,8 +15,9 @@ function storage(entries = {}) {
 }
 
 // fetch: what the browser does with a call. asks: a Chrome that has the permission, in state permission.
+// peers: the connections made; answers: the descriptions they were given; fail(): the last one fails.
 function open({ hash = HASH, fetch, asks = false, permission = 'prompt', tab = storage() }) {
-  const seen = { fetches: [], places: [], reloads: 0, names: [], peers: 0, listeners: {} };
+  const seen = { fetches: [], places: [], reloads: 0, names: [], peers: 0, answers: [], fail: null, listeners: {} };
   const element = () => {
     const el = { style: {}, dataset: {}, classList: { add() {}, remove() {}, toggle() {}, contains: () => false }, attributes: {}, listeners: {}, textContent: '',
       setAttribute(k, v) { this.attributes[k] = v; }, getAttribute(k) { return this.attributes[k] ?? null; }, removeAttribute(k) { delete this.attributes[k]; }, hasAttribute(k) { return k in this.attributes; }, toggleAttribute() {},
@@ -26,7 +27,14 @@ function open({ hash = HASH, fetch, asks = false, permission = 'prompt', tab = s
   const elements = {}, on = (type, fn) => { (seen.listeners[type] ??= []).push(fn); };
   const document = Object.assign(element(), { documentElement: element(), head: element(), body: element(), visibilityState: 'visible', hidden: false,
     getElementById: id => elements[id] ??= element(), createElement: element, addEventListener: on });
-  class RTCPeerConnection { constructor() { seen.peers++; } createDataChannel() { return { close() {} }; } createOffer() { return new Promise(() => {}); } close() {} }
+  class RTCPeerConnection {
+    constructor() { seen.peers++; seen.fail = () => { this.connectionState = 'failed'; this.onconnectionstatechange(); }; }
+    createDataChannel() { return { close() {} }; }
+    createOffer() { return Promise.resolve({ type: 'offer', sdp: 'v=0\r\na=mid:0\r\n' }); }
+    setLocalDescription(description) { this.localDescription = description; this.iceGatheringState = 'complete'; return Promise.resolve(); }
+    setRemoteDescription(description) { seen.answers.push(description.sdp); return Promise.resolve(); }
+    close() {}
+  }
   const context = vm.createContext({
     document, location: { hash, search: '', protocol: 'https:', host: 'page.example', replace: url => seen.places.push(url), reload: () => { seen.reloads++; } },
     navigator: { language: 'en', languages: ['en'], userAgent: 'test', maxTouchPoints: 5, permissions: { query: async ({ name }) => { seen.names.push(name); if (name === 'local-network') throw new TypeError(name); return { state: permission }; } } },
@@ -78,6 +86,34 @@ test('nothing connects while the question is open, not even when the network or 
   await settle();
   assert.ok((page.listeners.online ?? []).length + (page.listeners.visibilitychange ?? []).length > 0);
   assert.deepEqual([page.seen.peers, page.places], [0, []]);
+});
+
+// The fingerprint of the game in its QR code (version 2 of the fragment).
+const DIRECT = '#R2/P:203.0.113.7:4060/L:192.168.1.20/T:K7QX/F:AAASEA2EAWDAQCAKBJFS2DJQB6JBCESVCSLTNF22DEPBYHA7D2RS';
+const until = async done => { for (let i = 0; i < 200 && !done(); i++) await settle(); };
+
+test('with the fingerprint of the game it connects with no request and no question, at its addresses', async () => {
+  const page = open({ hash: DIRECT, fetch: refused, asks: true });
+  await until(() => page.seen.answers.length);
+  assert.match(page.seen.answers[0], / 192\.168\.1\.20 4060 typ host\r\n.* 203\.0\.113\.7 4060 typ host/s);
+  assert.match(page.seen.answers[0], /a=fingerprint:sha-256 00:01:02:/);
+  assert.deepEqual([page.seen.peers, page.fetches, page.places, page.names], [1, [], [], []]);
+});
+
+test('when that does not open the door decides: to the page of the game where the browser refuses, a request where it may', async () => {
+  const safari = open({ hash: DIRECT, fetch: refused });
+  await until(() => safari.seen.answers.length);
+  safari.seen.fail();
+  await until(() => safari.places.length);
+  assert.deepEqual(safari.places, ['http://203.0.113.7:4060/?from=web' + DIRECT]);
+  assert.equal(safari.seen.peers, 1);
+
+  const chrome = open({ hash: DIRECT, fetch: async () => ({ status: 409, json: async () => ({}) }), asks: true, permission: 'granted' });
+  await until(() => chrome.seen.answers.length);
+  chrome.seen.fail();
+  await until(() => chrome.fetches.length === 2);
+  assert.deepEqual(chrome.fetches.map(([url]) => url), ['http://192.168.1.20:4060/rtc?link=0', 'http://192.168.1.20:4060/rtc?link=1']);
+  assert.deepEqual([chrome.seen.peers, chrome.places], [2, []]);
 });
 
 test('without a game in the address it asks for the QR code and calls nobody', async () => {

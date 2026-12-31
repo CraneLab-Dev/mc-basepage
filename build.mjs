@@ -26,11 +26,17 @@ function replaceOnce(text, from, to) {
 //   and a new one (another QR code opened in the same tab) loads the page again;
 // - every game shares this origin, so what the page stores is kept apart by game;
 // - without a game there is nothing to connect to: the page asks for the QR code;
-// - it connects only once door.js found the way; else, when the game is of another SDK version, or when
-//   the player tries again with a game that never answered, they go on in the page that the game serves;
+// - with the fingerprint of the game in the fragment it connects at once, with no request (directOf of
+//   boot.js), which needs no permission of the browser: the player stays here, with the sensors;
+// - otherwise, or when that does not open, it connects only once door.js found the way; else, when the
+//   game is of another SDK version, or when the player tries again with a game that never answered, they go
+//   on in the page that the game serves;
 // - no offline copy (sw.js): the browser's cache already holds the page.
 export function hostBoot(boot, door) {
-  boot = replaceOnce(boot, '  boot.start();\n', '  openDoor(door);\n');
+  boot = replaceOnce(boot, '  boot.start();\n', '  if (directOf(fragment, global.crypto)) door.start(); else openDoor(door);\n');
+  // The door is for the POST. It is asked once: a page that was in the game never leaves it.
+  boot = replaceOnce(boot, '    crypto: global.crypto,\n',
+    '    crypto: global.crypto,\n    beforePost: () => new Promise(start => openDoor({ ...door, start })),\n');
   boot = replaceOnce(boot, 'doc.documentElement.hasAttribute(OFFLINE_MARK)', 'false');
   boot = replaceOnce(boot, "  const fragment = readFragment(String(location.hash || '').slice(1));\n", '');
   boot = replaceOnce(boot, "  const session = storage('sessionStorage');\n", `

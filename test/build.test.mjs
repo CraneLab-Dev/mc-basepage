@@ -17,6 +17,7 @@ const BOOT = `
     clearCopies: () => clearCopies(global),
     localStorage: storage('localStorage'),
     reload: () => location.reload(),
+    crypto: global.crypto,
     watch: fn => watchWake(global, fn),
     view: createDomView(doc, () => boot.retry(), action => boot.entry[action](), () => boot.exit()),
   boot.start();
@@ -44,7 +45,8 @@ test('the signaling goes to the game of the fragment, not to the web server', ()
   const boot = hostBoot(BOOT, door);
   assert.match(boot, /url: 'http:\/\/' \+ game \+ '\/rtc'/);
   assert.doesNotMatch(boot, /location\.host/);
-  assert.match(boot, /\n  openDoor\(door\);/);
+  assert.match(boot, /\n  if \(directOf\(fragment, global\.crypto\)\) door\.start\(\); else openDoor\(door\);/);
+  assert.match(boot, /\n    beforePost: \(\) => new Promise\(start => openDoor\(\{ \.\.\.door, start \}\)\),/);
   assert.doesNotMatch(boot, /^export /m);
 });
 

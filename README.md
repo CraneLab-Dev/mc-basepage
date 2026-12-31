@@ -11,7 +11,11 @@ WebRTC, and the game sends the controls.
 A game sends its players here with this page's address in `base_url`: the game then takes connections from
 it, and from no other web page. That needs an SDK later than 0.6.0-rc.1.
 
-The browser has to allow a page from the internet to reach the game on the local network. Chrome does
+When the QR code also carries the fingerprint of the game (`direct_connection` in the SDK), the page needs no
+request: it opens its WebRTC connection straight to the game, and the browser asks the player nothing. If that
+does not open in a few seconds, it goes on as follows.
+
+Without it, the browser has to allow a page from the internet to reach the game on the local network. Chrome does
 since version 142, once the player accepts its prompt; older ones, Firefox and Safari do not. When the page cannot
 connect, it takes the player to the page that the game itself serves, `http://<game>/?from=web`, which
 works in all of them, without the motion sensors, since browsers give those over `https` only. It goes to
